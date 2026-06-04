@@ -1,103 +1,178 @@
-# Batch 02 · Day 06 — AI Product Hackathon
+# VinBot — AI Gợi Ý Lịch Trình Du Lịch Vinpearl Phú Quốc
 
-> SPEC → Prototype → Demo. Hôm nay không có bài giảng mới — hôm nay chứng minh: SPEC là giả thuyết, prototype là bằng chứng, demo là thuyết phục.
+> **Nhóm HYAX · Lớp C401 · Batch 02 — Day 06 AI Product Hackathon**
+> SPEC → Prototype → Demo. Một chatbot AI hỏi 3 câu rồi trả về **một lịch trình đã-sắp-sẵn-và-đáng-tin** cho khách lần đầu đi Phú Quốc.
 
 ---
 
-## Cách nộp bài
+## 👥 Thành viên nhóm
 
-**Đại diện nhóm tạo MỘT repo nhóm**, đặt tên:
+| Họ và tên | Mã học viên | Vai trò chính |
+|-----------|-------------|----------------|
+| Nguyễn Đức Toàn | 2A202600733 | Prototype · Test / failure path |
+| Nguyễn Thái Hoàng | 2A202600573 | Research / evidence · Prototype · Test |
+| Phạm Thị Tuyết Nga | 2A202600877 | SPEC · Research · Prototype · Demo / repo |
+| Nguyễn Ngô Huy Tùng Anh | 2A202600613 | Prototype · Test / failure path |
+
+> Phân công chi tiết: xem [Owner plan trong SPEC](spec/02-group-spec/evidence_pack.md#7-owner-plan).
+
+---
+
+## 🎯 Vấn đề & sản phẩm
+
+**Người dùng:** khách lần đầu đi Phú Quốc 2N1Đ, đang tự ghép lịch trình.
+
+**Nỗi đau (có bằng chứng — xem [evidence pack](spec/02-group-spec/evidence_pack.md)):** họ không thiếu thông tin, họ **chết ở khâu TỔNG HỢP và SẮP GIỜ** — phải mở ~6 tab (vé VinWonders, Safari, bản đồ, giá phòng, blog), tự đoán giờ di chuyển, không chắc ưu đãi/phòng nào áp được cho ngày mình đi.
+
+**Giải pháp (build slice):**
 
 ```
-Day06-Lop-NhomXX
+Cho khách lần đầu đi Phú Quốc đang tự ghép lịch trình,
+VinBot hỏi 3 câu (đi với ai / ngân sách / thích biển hay vui chơi)
+   rồi đề xuất MỘT lịch trình timeline theo sáng/chiều/tối,
+   gắn 1 khu phòng Vinpearl phù hợp và tối đa 1 ưu đãi đang áp dụng cho ngày đó,
+kèm lý do từng lựa chọn,
+và xử lý "AI bịa ưu đãi/phòng" bằng cách CHỈ chọn từ dữ liệu có thật + nút "xem nguồn".
 ```
 
-Ví dụ: `Day06-C401-Nhom03`
+**Quyết định Auto/Aug:** **Augmentation** — AI gợi ý, **người dùng quyết cuối** (đổi giờ, đổi phòng, bỏ ưu đãi). Vì liên quan tiền (phòng) và sở thích cá nhân nên không để AI tự hành động.
 
-- **README của repo nhóm phải liệt kê đủ thành viên** — mỗi người gồm **mã học viên + họ và tên**.
-- Đại diện nhóm nộp **link repo** lên LMS. **Hạn nộp: 23:59 ngày 04/06/2026.**
-- Mỗi thành viên cần **ít nhất một commit thực chất** trong repo (không commit = mất điểm cá nhân).
+### 4 luồng (paths) prototype thể hiện
 
-### Cấu trúc repo nhóm
+| Path | VinBot xử lý |
+|------|--------------|
+| **Happy** | Trả lời đủ 3 câu → ra timeline + 1 khu phòng + 1 ưu đãi khớp ngày, kèm lý do |
+| **Low-confidence** | Ngân sách "tùy" / mơ hồ → AI hỏi lại 1 câu làm rõ thay vì đoán bừa |
+| **Failure** | Không có ưu đãi cho ngày đó → nói thẳng *"chưa có ưu đãi phù hợp"*, **không bịa** |
+| **Correction** | User đổi "thích biển" → "thích vui chơi" → lịch trình + phòng cập nhật lại |
+
+### Failure mode nguy hiểm nhất & cách chặn
+
+AI có thể **bịa một ưu đãi / hạng phòng không tồn tại hoặc đã hết hạn** → user đặt theo rồi không áp được → mất tiền, mất niềm tin.
+**Cách chặn:** phòng & ưu đãi **chỉ lấy từ dữ liệu cứng** ([`backend/data/vinpearl.json`](codebase/backend/data/vinpearl.json)) + kiểm tra hạn theo ngày; khi không khớp thì show *"chưa có"*. LLM chỉ được dùng để sinh phần văn bản lịch trình, **không được sinh giá / ưu đãi mới**.
+
+---
+
+## 🏗️ Kiến trúc
 
 ```
-Day06-Lop-NhomXX/
-├── README.md        ← Danh sách thành viên (mã HV + họ tên) + mô tả ngắn sản phẩm
-├── spec/            ← SPEC sản phẩm (xem hướng dẫn trong spec/)
-└── codebase/        ← Toàn bộ code prototype (xem hướng dẫn trong codebase/)
+┌─────────────────┐      POST /api/chat       ┌──────────────────────────┐
+│  Frontend (SPA) │ ───────────────────────▶ │  Backend (FastAPI)        │
+│  React + Vite   │                           │                           │
+│  TailwindCSS    │ ◀─────────────────────── │  • Multi-provider AI      │
+└─────────────────┘   reply + meta (nguồn)    │  • Grounding vinpearl.json│
+                                              │  • Booking flow → SQLite  │
+                                              │  • Telegram notify CSKH   │
+                                              └──────────────────────────┘
+```
+
+**Grounding lai (hybrid):**
+- **Lịch trình** → LLM sinh, neo vào dữ liệu điểm tham quan thật; fallback template khi không có LLM.
+- **Phòng / giá / ưu đãi** → lấy 100% từ `vinpearl.json`, AI không được bịa.
+- Quy tắc cứng được nhúng trong system prompt, ví dụ *"VinWonders + Safari KHÔNG đi cùng 1 ngày (Safari đóng 16:30)"*.
+
+---
+
+## 🛠️ Công cụ, framework & API đã dùng
+
+| Lớp | Công nghệ |
+|-----|-----------|
+| **Backend** | Python 3.11+ · FastAPI · Uvicorn · Pydantic · httpx |
+| **AI providers** | OpenAI (GPT) · Google Gemini · Anthropic Claude · OpenRouter · **Ollama** (local, không cần key) — tự auto-detect theo key có sẵn, fallback rule-based khi mất mạng |
+| **Frontend** | React 18 · TypeScript · Vite · TailwindCSS · axios · react-markdown + remark-gfm |
+| **Lưu trữ** | SQLite (`bookings.db`) — lưu booking & chat log/token-cost |
+| **Tích hợp** | Telegram Bot API — gửi thông báo yêu cầu đặt phòng cho CSKH |
+| **Đóng gói** | Docker + docker-compose |
+
+---
+
+## 🚀 Cách chạy prototype
+
+> Yêu cầu: **Python 3.11+** & **Node.js 18+** *(hoặc Docker Desktop)*. Tất cả lệnh chạy trong thư mục [`codebase/`](codebase/).
+
+### Cách 1 — Script 1 lệnh (Windows / PowerShell)
+
+```powershell
+cd codebase
+.\start.ps1
+```
+
+Script tự tạo `.env`, dựng virtualenv + cài deps, `npm install`, rồi mở backend & frontend song song.
+**Lần đầu:** mở `.env`, điền API key (chỉ cần 1 provider), chạy lại `.\start.ps1`.
+
+### Cách 2 — Docker (khuyến nghị)
+
+```powershell
+cd codebase
+Copy-Item .env.example .env   # rồi mở .env điền 1 API key
+docker-compose up --build
+```
+
+### Cách 3 — Thủ công
+
+```powershell
+# Backend
+cd codebase/backend
+python -m venv venv; .\venv\Scripts\activate
+pip install -r requirements.txt
+Copy-Item ..\.env.example .env   # điền API key
+uvicorn main:app --reload --port 8000
+
+# Frontend (terminal mới)
+cd codebase/frontend
+npm install
+npm run dev
+```
+
+### Truy cập
+
+| URL | Mô tả |
+|-----|-------|
+| http://localhost:3000 | Frontend — giao diện chat |
+| http://localhost:8000/docs | API Docs (Swagger) |
+| http://localhost:8000/health | Kiểm tra provider AI đang dùng |
+
+📄 Hướng dẫn đầy đủ (Ollama, đổi model, lấy key miễn phí…): [`codebase/HUONG-DAN-CHAY.md`](codebase/HUONG-DAN-CHAY.md)
+
+### Biến môi trường (`.env`)
+
+Chỉ cần **một** trong các key sau (auto-detect theo thứ tự `OPENAI → GEMINI → CLAUDE → OPENROUTER → Ollama`):
+
+```env
+AI_PROVIDER=            # để trống = auto-detect
+OPENAI_API_KEY=
+GEMINI_API_KEY=         # free tier rộng nhất
+CLAUDE_API_KEY=
+OPENROUTER_API_KEY=
+# Không điền key nào → tự fallback Ollama local
+TELEGRAM_BOT_TOKEN=     # tùy chọn — thông báo booking cho CSKH
+TELEGRAM_CHAT_ID=
+```
+
+> ⚠️ **Không commit `.env` hay API key thật.** Dùng `.env.example` làm mẫu.
+
+---
+
+## 📂 Cấu trúc repo
+
+```
+Day06-Lop-C401-Nhom-B1-2/
+├── README.md                  ← bạn đang đọc
+├── spec/                      ← SPEC sản phẩm
+│   ├── 01-invidual-workshop/  ← reflection cá nhân từng thành viên
+│   └── 02-group-spec/         ← 7 artifact: evidence, opportunity, build slice…
+└── codebase/                  ← prototype
+    ├── backend/   (FastAPI · services/ · routers/ · data/vinpearl.json)
+    ├── frontend/  (React + Vite + Tailwind)
+    └── HUONG-DAN-CHAY.md
 ```
 
 ---
 
-## Lịch ngày 06 — 04/06/2026
+## 🎬 Demo
 
-| Giờ | Mốc | Cần đạt |
-|-----|-----|---------|
-| Sáng | Build | Bắt đầu từ SPEC nhẹ đã làm ở Day 5 |
-| **11:00** | Checkpoint 1 | **Show được ít nhất mockup/prototype chạy được** |
-| **13:00** | Checkpoint 2 | **Lắp được AI vào ít nhất 1 flow** |
-| **15:30** | Checkpoint 3 | **Chuẩn bị xong tài liệu demo + slide** |
-| **16:00** | Demo round | Trình bày trong zone, 10 phút/nhóm |
+Kịch bản 3–5 phút chạy đủ 4 paths: hỏi 3 câu → timeline 2N1Đ + khu phòng + ưu đãi khớp ngày → thử ngày không có ưu đãi (AI nói *"chưa có"*) → đổi sở thích để lịch cập nhật lại.
 
 ---
 
-## Tracks
-
-Mỗi nhóm chọn một lĩnh vực, lấy một app thật trong đó để soi và cải tiến:
-
-| Track | App thật gợi ý |
-|-------|----------------|
-| **Learning OS** (Vin AI Thực Chiến) | LMS khóa học, Discord lớp |
-| **Travel & Hospitality** | Vinpearl, Sun World / SunGroup |
-| **Food & Local Delivery** | ShopeeFood, GrabFood, BeFood, Xanh SM Ngon |
-| **Personal Finance** | MoMo, ZaloPay, app ngân hàng |
-| **Healthcare** | Vinmec, Long Châu, Pharmacity |
-
-> Các nhóm **cùng track** ngồi **cùng một zone** khi demo.
-
----
-
-## Kỳ vọng mỗi demo
-
-1. **Product Canvas** — giới thiệu ý tưởng và nỗi đau (painpoint) của người dùng.
-2. **Demo full luồng end-to-end** — show cả happy case lẫn error case.
-3. **AI chạy thật trong ít nhất 1 flow** — không chỉ mockup tĩnh.
-
----
-
-## Demo round (16:00)
-
-- Mỗi nhóm **10 phút** (≈ 5 phút trình bày + 5 phút Q&A).
-- Các nhóm khác **phản biện, đặt câu hỏi**.
-- **Đánh giá chéo qua form**: thành viên các nhóm khác chấm điểm.
-- **Tổng kết**: nhóm điểm cao nhất mỗi zone được **bonus**; còn thời gian thì các nhóm điểm cao **present trước cả lớp**; giảng viên đánh giá.
-
-Chi tiết luật chơi + cách chấm: [`hackathon-rules.md`](hackathon-rules.md)
-
----
-
-## Chấm điểm (Day 5 + Day 6 = 100 điểm)
-
-| Hạng mục | Điểm |
-|----------|------|
-| SPEC | 25 |
-| Prototype | 15 |
-| Demo Day | 25 |
-| Bài tập UX (Day 5) | 10 |
-| Phản ánh cá nhân (reflection) | 25 |
-
-**Điều kiện chặn:** prototype không có lời gọi AI thật → giới hạn 4/10 · không có commit → mất điểm cá nhân · không giải thích được phần mình khi bị hỏi → 0 điểm demo cá nhân.
-
----
-
-## Tài liệu trong repo này
-
-| Folder / file | Nội dung |
-|---------------|----------|
-| [`hackathon-rules.md`](hackathon-rules.md) | Luật chơi, lịch, demo round, cách chấm |
-| [`spec/`](spec/) | Hướng dẫn viết SPEC sản phẩm (nối tiếp SPEC nhẹ Day 5) |
-| [`codebase/`](codebase/) | Yêu cầu nộp code prototype |
-
----
-
-*Batch 02 · Ngày 06 — VinUni A20 · AI Thực Chiến · 2026*
+*Batch 02 · Day 06 — VinUni A20 · AI Thực Chiến · 2026*
